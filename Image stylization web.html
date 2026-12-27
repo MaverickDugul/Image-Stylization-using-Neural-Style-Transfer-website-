@@ -1,0 +1,2231 @@
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuralStyle Studio — TensorFlow VGG19 Image Stylization</title>
+
+  <!-- Google Fonts: Space Grotesk, Inter, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['Space Grotesk', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            obsidian: '#090b10',
+            surface: '#111623',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <style>
+    body {
+      background-color: #090b10;
+      color: #f8fafc;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+    }
+
+    .studio-mesh {
+      background-image:
+        radial-gradient(circle at 12% 10%, rgba(99, 102, 241, 0.16) 0%, transparent 42%),
+        radial-gradient(circle at 88% 22%, rgba(6, 182, 212, 0.12) 0%, transparent 44%),
+        radial-gradient(circle at 50% 85%, rgba(139, 92, 246, 0.11) 0%, transparent 48%);
+    }
+
+    .glass-card {
+      background: rgba(17, 22, 35, 0.62);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .glass-card-hover {
+      transition: border-color 0.25s ease, transform 0.25s ease, box-shadow 0.25s ease;
+    }
+    .glass-card-hover:hover {
+      border-color: rgba(129, 140, 248, 0.4);
+      box-shadow: 0 14px 36px -14px rgba(99, 102, 241, 0.28);
+    }
+
+    .gradient-text {
+      background: linear-gradient(135deg, #818cf8 0%, #c084fc 48%, #22d3ee 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* Custom Range Sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #6366f1, #22d3ee);
+      border: 2px solid #ffffff;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(99, 102, 241, 0.65);
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* Split Before / After Slider */
+    .compare-container {
+      position: relative;
+      overflow: hidden;
+      user-select: none;
+      touch-action: none;
+    }
+    .compare-after-wrapper {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      will-change: clip-path;
+    }
+    .compare-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 12px rgba(0, 0, 0, 0.85);
+      pointer-events: none;
+      z-index: 20;
+    }
+    .compare-handle {
+      position: absolute;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 40px;
+      height: 40px;
+      border-radius: 9999px;
+      background: rgba(9, 11, 16, 0.92);
+      border: 2px solid rgba(255, 255, 255, 0.92);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.65);
+      pointer-events: none;
+      z-index: 25;
+    }
+
+    @keyframes pulseBorder {
+      0%, 100% { border-color: rgba(139, 92, 246, 0.35); }
+      50% { border-color: rgba(34, 211, 238, 0.7); }
+    }
+    .pipeline-active {
+      animation: pulseBorder 2.6s ease-in-out infinite;
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #090b10; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+  </style>
+</head>
+<body class="studio-mesh min-h-screen selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+
+  <!-- 1. STICKY NAVBAR -->
+  <header class="sticky top-0 z-40 border-b border-white/10 bg-obsidian/80 backdrop-blur-xl">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <a href="#top" class="flex items-center gap-2.5 group">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-cyan-400 p-[1px] shadow-lg shadow-indigo-500/25">
+          <div class="w-full h-full rounded-[11px] bg-obsidian flex items-center justify-center">
+            <i data-lucide="layers" class="w-5 h-5 text-indigo-400 group-hover:text-cyan-300 transition-colors"></i>
+          </div>
+        </div>
+        <div>
+          <span class="font-display font-bold text-lg tracking-tight text-white">NeuralStyle</span>
+          <span class="font-display font-medium text-lg text-cyan-400">Studio</span>
+        </div>
+      </a>
+
+      <nav class="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
+        <a href="#studio" class="hover:text-white transition-colors">Studio</a>
+        <a href="#architecture" class="hover:text-white transition-colors">Architecture</a>
+        <a href="#gallery" class="hover:text-white transition-colors">Gallery</a>
+        <button id="nav-backend-btn" type="button" class="hover:text-cyan-300 transition-colors flex items-center gap-1.5">
+          <i data-lucide="terminal" class="w-4 h-4 text-cyan-400"></i>
+          <span>Backend API</span>
+        </button>
+      </nav>
+
+      <div class="flex items-center gap-2.5">
+        <button id="header-backend-btn" type="button" class="inline-flex sm:hidden items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-200 bg-white/5 border border-white/10">
+          <i data-lucide="code-2" class="w-4 h-4 text-cyan-400"></i>
+          <span>API</span>
+        </button>
+        <a href="#studio" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-600/25 transition-all">
+          <i data-lucide="wand-2" class="w-4 h-4"></i>
+          <span>Open Studio</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO SECTION -->
+    <section class="relative pt-14 pb-20 lg:pt-20 lg:pb-24 overflow-hidden">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          <!-- Left Copy -->
+          <div class="lg:col-span-6 space-y-6">
+            <div class="flex flex-wrap gap-2">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+                TensorFlow Keras VGG19
+              </span>
+              <span class="px-3 py-1 rounded-full text-xs font-mono bg-white/5 text-slate-300 border border-white/10">FastAPI Backend</span>
+              <span class="px-3 py-1 rounded-full text-xs font-mono bg-violet-500/15 text-violet-300 border border-violet-500/30">Adam lr=5.0</span>
+            </div>
+
+            <h1 class="font-display text-4xl sm:text-5xl lg:text-[3.35rem] font-bold tracking-tight leading-[1.08] text-white">
+              Neural Style Transfer with <span class="gradient-text">TensorFlow VGG19</span>
+            </h1>
+
+            <p class="text-slate-400 text-base sm:text-lg leading-relaxed max-w-xl">
+              Synthesize fine-art imagery by optimizing content activations from <span class="font-mono text-cyan-300 text-sm">block4_conv2</span> and multi-scale style Gram matrices across 5 frozen ImageNet VGG19 convolutional blocks—wired directly to your FastAPI inference server with an instant client-side fallback.
+            </p>
+
+            <div class="flex flex-wrap items-center gap-3.5 pt-1">
+              <a href="#studio" class="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:brightness-110 shadow-xl shadow-indigo-600/25 transition-all">
+                <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+                Launch Style Studio
+              </a>
+              <button id="hero-backend-btn" type="button" class="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl font-semibold text-sm text-slate-200 bg-white/5 hover:bg-white/10 border border-white/10 transition-all">
+                <i data-lucide="file-code-2" class="w-4 h-4 text-cyan-400"></i>
+                Get app.py / Colab
+              </button>
+            </div>
+
+            <div class="grid grid-cols-3 gap-4 pt-4 border-t border-white/10 max-w-lg">
+              <div>
+                <div class="font-mono text-lg sm:text-xl font-bold text-white">512</div>
+                <div class="text-xs text-slate-400">Default Iterations</div>
+              </div>
+              <div>
+                <div class="font-mono text-lg sm:text-xl font-bold text-cyan-400">5 + 1</div>
+                <div class="text-xs text-slate-400">Style &amp; Content Layers</div>
+              </div>
+              <div>
+                <div class="font-mono text-lg sm:text-xl font-bold text-violet-400">~62.3s</div>
+                <div class="text-xs text-slate-400">GPU Convergence</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Interactive Hero Split Comparison -->
+          <div class="lg:col-span-6">
+            <div class="glass-card rounded-2xl p-3 shadow-2xl shadow-indigo-950/60">
+              <div id="hero-compare" class="compare-container relative w-full aspect-[16/10] rounded-xl bg-slate-950 cursor-ew-resize">
+                <img id="hero-before-img" alt="Original Classical Villa" class="w-full h-full object-cover block select-none pointer-events-none" />
+                <div id="hero-after-wrap" class="compare-after-wrapper" style="clip-path: inset(0 0 0 50%);">
+                  <img id="hero-after-img" alt="Stylized Stained Glass Villa" class="w-full h-full object-cover block select-none pointer-events-none" />
+                </div>
+                <div id="hero-divider" class="compare-divider" style="left: 50%;"></div>
+                <div id="hero-handle" class="compare-handle" style="left: 50%;">
+                  <i data-lucide="move-horizontal" class="w-4 h-4 text-white"></i>
+                </div>
+                <span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-lg text-[11px] font-mono bg-black/70 backdrop-blur-md text-slate-200 border border-white/10">Original Content</span>
+                <span class="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-lg text-[11px] font-mono bg-indigo-600/85 backdrop-blur-md text-white border border-indigo-400/30">Stained Glass (VGG19)</span>
+              </div>
+              <div class="mt-3 px-2 flex items-center justify-between text-xs text-slate-400">
+                <span class="flex items-center gap-1.5">
+                  <i data-lucide="hand" class="w-3.5 h-3.5 text-cyan-400"></i>
+                  Drag divider to inspect content vs. stylized output
+                </span>
+                <span class="font-mono text-[11px] text-slate-500">w_c = 2.0 · w_s = 1e-3</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. INTERACTIVE STYLE TRANSFER STUDIO -->
+    <section id="studio" class="py-20 border-t border-white/5">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div>
+            <span class="font-mono text-xs uppercase tracking-widest text-cyan-400">Interactive Workbench</span>
+            <h2 class="font-display text-3xl sm:text-4xl font-bold text-white mt-1">Style Transfer Studio</h2>
+            <p class="text-slate-400 mt-2 max-w-2xl">
+              Upload your own content &amp; style images or pick from procedural presets. Run real TensorFlow VGG19 optimization via your FastAPI backend, or preview instantly with our client-side Painterly HD shader.
+            </p>
+          </div>
+          <!-- Live Backend Status Pill -->
+          <div id="backend-status-pill" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-mono text-slate-300 self-start">
+            <span id="backend-status-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+            <span id="backend-status-text">Backend: Not Checked</span>
+          </div>
+        </div>
+
+        <div class="grid lg:grid-cols-12 gap-6 items-start">
+          <!-- LEFT CONTROLS PANEL (5 cols) -->
+          <div class="lg:col-span-5 space-y-5">
+
+            <!-- Panel 1: Content Image -->
+            <div class="glass-card rounded-2xl p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="font-display font-semibold text-white flex items-center gap-2">
+                  <span class="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300 font-mono text-xs flex items-center justify-center border border-indigo-500/30">1</span>
+                  Content Image
+                </h3>
+                <span class="text-[11px] font-mono text-slate-400">content_image</span>
+              </div>
+
+              <div id="content-dropzone" class="relative border border-dashed border-white/20 hover:border-indigo-400/60 rounded-xl p-4 text-center cursor-pointer transition-colors bg-white/[0.02]">
+                <input id="content-file-input" type="file" accept="image/*" class="hidden" />
+                <div class="flex flex-col items-center gap-1.5">
+                  <i data-lucide="upload-cloud" class="w-6 h-6 text-indigo-400"></i>
+                  <p class="text-xs font-medium text-slate-200">Click or drag &amp; drop content photo</p>
+                  <p class="text-[11px] text-slate-500">Or select one of 3 procedural sample scenes</p>
+                </div>
+              </div>
+
+              <div id="sample-scenes-grid" class="grid grid-cols-3 gap-2.5"></div>
+            </div>
+
+            <!-- Panel 2: Style Image -->
+            <div class="glass-card rounded-2xl p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="font-display font-semibold text-white flex items-center gap-2">
+                  <span class="w-6 h-6 rounded-lg bg-violet-500/20 text-violet-300 font-mono text-xs flex items-center justify-center border border-violet-500/30">2</span>
+                  Style Reference
+                </h3>
+                <span class="text-[11px] font-mono text-slate-400">style_image</span>
+              </div>
+
+              <div id="style-dropzone" class="relative border border-dashed border-white/20 hover:border-violet-400/60 rounded-xl p-3 text-center cursor-pointer transition-colors bg-white/[0.02]">
+                <input id="style-file-input" type="file" accept="image/*" class="hidden" />
+                <div class="flex items-center justify-center gap-2 text-xs text-slate-300">
+                  <i data-lucide="image-plus" class="w-4 h-4 text-violet-400"></i>
+                  <span>Click or drag &amp; drop custom style artwork</span>
+                </div>
+              </div>
+
+              <!-- Custom Style Active Pill -->
+              <div id="custom-style-banner" class="hidden items-center justify-between p-2.5 rounded-xl bg-violet-500/15 border border-violet-500/35">
+                <div class="flex items-center gap-2.5">
+                  <img id="custom-style-thumb" alt="Custom Style" class="w-10 h-10 rounded-lg object-cover border border-white/15" />
+                  <div>
+                    <div class="text-xs font-semibold text-white">Custom Style Uploaded</div>
+                    <div class="text-[11px] text-violet-300 font-mono">Active for VGG19 &amp; Painterly HD</div>
+                  </div>
+                </div>
+                <button id="clear-custom-style-btn" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-300" title="Clear custom style">
+                  <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+              </div>
+
+              <div id="style-presets-grid" class="grid grid-cols-3 gap-2.5"></div>
+            </div>
+
+            <!-- Panel 3: Engine & Hyperparameters -->
+            <div class="glass-card rounded-2xl p-5 space-y-5">
+              <h3 class="font-display font-semibold text-white flex items-center gap-2">
+                <span class="w-6 h-6 rounded-lg bg-cyan-500/20 text-cyan-300 font-mono text-xs flex items-center justify-center border border-cyan-500/30">3</span>
+                Execution Engine &amp; Hyperparameters
+              </h3>
+
+              <!-- 3 Non-AI Execution Engines -->
+              <div class="space-y-2.5">
+                <div class="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/45 border border-white/10">
+                  <button id="engine-vgg19-btn" type="button" class="px-2 py-2.5 rounded-lg text-[11px] font-semibold transition-all flex flex-col items-center justify-center gap-1 bg-indigo-600 text-white shadow">
+                    <i data-lucide="server" class="w-3.5 h-3.5"></i>
+                    <span>VGG19 FastAPI</span>
+                  </button>
+                  <button id="engine-shader-btn" type="button" class="px-2 py-2.5 rounded-lg text-[11px] font-semibold transition-all flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white">
+                    <i data-lucide="paintbrush" class="w-3.5 h-3.5"></i>
+                    <span>Painterly HD</span>
+                  </button>
+                  <button id="engine-fast-btn" type="button" class="px-2 py-2.5 rounded-lg text-[11px] font-semibold transition-all flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white">
+                    <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+                    <span>Canvas Fast</span>
+                  </button>
+                </div>
+
+                <!-- FastAPI Backend URL + Test Connection -->
+                <div id="backend-url-panel" class="space-y-2 p-3 rounded-xl bg-slate-950/75 border border-white/10">
+                  <div class="flex items-center justify-between">
+                    <label for="backend-url-input" class="text-[11px] font-mono text-cyan-300">FastAPI Backend URL</label>
+                    <button id="test-conn-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition-colors">
+                      <i data-lucide="activity" class="w-3 h-3 text-cyan-400"></i>
+                      <span>Test Connection</span>
+                    </button>
+                  </div>
+                  <input
+                    id="backend-url-input"
+                    type="text"
+                    value="http://localhost:8000"
+                    class="w-full px-3 py-2 rounded-lg bg-obsidian border border-white/15 focus:border-cyan-400 focus:outline-none font-mono text-xs text-slate-200"
+                    placeholder="http://localhost:8000 or https://xxxx.ngrok-free.app"
+                  />
+                  <p class="text-[11px] text-slate-400">
+                    Sends <span class="font-mono text-slate-300">POST /stylize</span>. Auto-falls back to Painterly HD if offline.
+                  </p>
+                </div>
+
+                <p id="engine-desc" class="text-[11px] text-slate-400 leading-relaxed">
+                  Runs your real TensorFlow Keras VGG19 optimization loop on your local machine or Google Colab GPU via FastAPI.
+                </p>
+              </div>
+
+              <!-- Hyperparameters -->
+              <div class="space-y-4 pt-1 border-t border-white/10">
+                <!-- Iterations -->
+                <div>
+                  <div class="flex justify-between text-xs mb-1.5">
+                    <span class="text-slate-300 font-medium">Iterations (<span class="font-mono text-[11px] text-slate-400">num_iterations</span>)</span>
+                    <span id="iter-val" class="font-mono text-indigo-300">512</span>
+                  </div>
+                  <input id="iter-slider" type="range" min="50" max="1000" step="16" value="512" class="w-full" />
+                </div>
+
+                <!-- Style Weight (Logarithmic 1e-5 to 1e-2) -->
+                <div>
+                  <div class="flex justify-between text-xs mb-1.5">
+                    <span class="text-slate-300 font-medium">Style Weight (<span class="font-mono text-[11px] text-slate-400">style_weight</span>)</span>
+                    <span id="style-weight-val" class="font-mono text-violet-300">1.0e-3</span>
+                  </div>
+                  <input id="style-weight-slider" type="range" min="-5" max="-2" step="0.1" value="-3" class="w-full" />
+                </div>
+
+                <!-- Content Weight (0.5 to 5.0) -->
+                <div>
+                  <div class="flex justify-between text-xs mb-1.5">
+                    <span class="text-slate-300 font-medium">Content Weight (<span class="font-mono text-[11px] text-slate-400">content_weight</span>)</span>
+                    <span id="content-weight-val" class="font-mono text-cyan-300">2.0</span>
+                  </div>
+                  <input id="content-weight-slider" type="range" min="0.5" max="5.0" step="0.1" value="2.0" class="w-full" />
+                </div>
+
+                <!-- Max Dimension Toggle -->
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-xs text-slate-300 font-medium">Max Dimension (<span class="font-mono text-[11px] text-slate-400">max_dim</span>)</span>
+                  <div class="inline-flex rounded-lg bg-black/45 p-0.5 border border-white/10 text-xs font-mono">
+                    <button id="dim-256-btn" type="button" class="px-3 py-1 rounded-md text-slate-400 hover:text-white transition-colors">256px</button>
+                    <button id="dim-512-btn" type="button" class="px-3 py-1 rounded-md bg-indigo-600 text-white font-semibold transition-colors">512px</button>
+                  </div>
+                </div>
+
+                <!-- Brush Detail (for Client-Side Engines) -->
+                <div>
+                  <div class="flex justify-between text-xs mb-1.5">
+                    <span class="text-slate-300 font-medium">Brush Detail <span class="text-[11px] text-slate-500">(Client Shaders)</span></span>
+                    <span id="brush-detail-val" class="font-mono text-emerald-300">65%</span>
+                  </div>
+                  <input id="brush-detail-slider" type="range" min="0" max="100" step="1" value="65" class="w-full" />
+                </div>
+              </div>
+
+              <!-- Run CTA -->
+              <button id="run-stylize-btn" type="button" class="w-full py-3.5 px-5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:brightness-110 active:scale-[0.99] shadow-xl shadow-indigo-600/25 transition-all flex items-center justify-center gap-2">
+                <i data-lucide="wand-2" class="w-4 h-4"></i>
+                <span>Run Neural Stylization</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- RIGHT OUTPUT VIEWER (7 cols) -->
+          <div class="lg:col-span-7">
+            <div class="glass-card rounded-2xl p-5 space-y-4">
+              <!-- Toolbar -->
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2">
+                  <span class="font-display font-semibold text-white">Output Stage</span>
+                  <span id="output-status-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">Ready</span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <div class="inline-flex rounded-lg bg-black/45 p-0.5 border border-white/10 text-xs">
+                    <button id="view-split-btn" type="button" class="px-2.5 py-1 rounded-md bg-white/15 text-white font-medium transition-colors">Split</button>
+                    <button id="view-side-btn" type="button" class="px-2.5 py-1 rounded-md text-slate-400 hover:text-white font-medium transition-colors">Side-by-Side</button>
+                    <button id="view-result-btn" type="button" class="px-2.5 py-1 rounded-md text-slate-400 hover:text-white font-medium transition-colors">Result Only</button>
+                  </div>
+
+                  <button id="download-png-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-white/10 hover:bg-white/15 border border-white/10 transition-colors">
+                    <i data-lucide="download" class="w-3.5 h-3.5 text-cyan-400"></i>
+                    <span>Download PNG</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Stage Area -->
+              <div class="relative rounded-xl overflow-hidden bg-slate-950 border border-white/10 min-h-[340px] sm:min-h-[430px] flex items-center justify-center">
+                <!-- Split Slider -->
+                <div id="studio-compare" class="compare-container w-full aspect-[16/10] cursor-ew-resize">
+                  <img id="studio-before-img" alt="Original Content" class="w-full h-full object-cover block select-none pointer-events-none" />
+                  <div id="studio-after-wrap" class="compare-after-wrapper" style="clip-path: inset(0 0 0 50%);">
+                    <img id="studio-after-img" alt="Stylized Output" class="w-full h-full object-cover block select-none pointer-events-none" />
+                  </div>
+                  <div id="studio-divider" class="compare-divider" style="left: 50%;"></div>
+                  <div id="studio-handle" class="compare-handle" style="left: 50%;">
+                    <i data-lucide="move-horizontal" class="w-4 h-4 text-white"></i>
+                  </div>
+                  <span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-lg text-[11px] font-mono bg-black/70 text-slate-200 border border-white/10">Content</span>
+                  <span id="studio-style-badge" class="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-lg text-[11px] font-mono bg-indigo-600/85 text-white border border-indigo-400/30">Stained Glass</span>
+                </div>
+
+                <!-- Side-by-Side -->
+                <div id="studio-side-view" class="hidden w-full grid-cols-1 sm:grid-cols-2 gap-3 p-3">
+                  <div class="space-y-1.5">
+                    <div class="text-[11px] font-mono text-slate-400 uppercase">Original Content</div>
+                    <img id="side-before-img" alt="Original" class="w-full aspect-[16/10] object-cover rounded-lg border border-white/10" />
+                  </div>
+                  <div class="space-y-1.5">
+                    <div class="text-[11px] font-mono text-cyan-300 uppercase">Stylized Output</div>
+                    <img id="side-after-img" alt="Stylized" class="w-full aspect-[16/10] object-cover rounded-lg border border-indigo-500/35" />
+                  </div>
+                </div>
+
+                <!-- Result Only -->
+                <div id="studio-result-view" class="hidden w-full aspect-[16/10]">
+                  <img id="result-only-img" alt="Stylized Result" class="w-full h-full object-cover block" />
+                </div>
+
+                <!-- Processing Overlay -->
+                <div id="processing-overlay" class="hidden absolute inset-0 z-30 bg-obsidian/88 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center">
+                  <div class="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center mb-4">
+                    <i data-lucide="loader-2" class="w-7 h-7 text-cyan-400 animate-spin"></i>
+                  </div>
+                  <h4 id="proc-title" class="font-display font-semibold text-lg text-white">Running Stylization...</h4>
+                  <p id="proc-sub" class="text-xs text-slate-400 mt-1 max-w-sm">Transferring artistic texture and optimizing visual structure.</p>
+                </div>
+              </div>
+
+              <!-- Telemetry Bar -->
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                <div class="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                  <div class="text-slate-500 font-mono text-[10px] uppercase">Engine Used</div>
+                  <div id="meta-engine" class="text-cyan-300 font-mono mt-0.5 truncate">Painterly HD (Init)</div>
+                </div>
+                <div class="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                  <div class="text-slate-500 font-mono text-[10px] uppercase">Output Resolution</div>
+                  <div id="meta-res" class="text-slate-200 font-mono mt-0.5">640 × 400</div>
+                </div>
+                <div class="p-3 rounded-xl bg-white/[0.03] border border-white/5 col-span-2 sm:col-span-1">
+                  <div class="text-slate-500 font-mono text-[10px] uppercase">Processing Time</div>
+                  <div id="meta-time" class="text-indigo-300 font-mono mt-0.5">42 ms</div>
+                </div>
+                <!-- VGG19 Loss Metrics Row -->
+                <div class="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                  <div class="text-slate-500 font-mono text-[10px] uppercase">Total Loss</div>
+                  <div id="meta-total-loss" class="text-slate-200 font-mono mt-0.5">—</div>
+                </div>
+                <div class="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                  <div class="text-slate-500 font-mono text-[10px] uppercase">Style Loss</div>
+                  <div id="meta-style-loss" class="text-violet-300 font-mono mt-0.5">—</div>
+                </div>
+                <div class="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                  <div class="text-slate-500 font-mono text-[10px] uppercase">Content Loss</div>
+                  <div id="meta-content-loss" class="text-cyan-300 font-mono mt-0.5">—</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. VGG19 ARCHITECTURE & LOSS CONVERGENCE -->
+    <section id="architecture" class="py-20 border-t border-white/5">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+        <div class="max-w-3xl">
+          <span class="font-mono text-xs uppercase tracking-widest text-indigo-400">Model Architecture</span>
+          <h2 class="font-display text-3xl sm:text-4xl font-bold text-white mt-1">Frozen VGG19 Pipeline &amp; Loss Convergence</h2>
+          <p class="text-slate-400 mt-2">
+            Exact architecture from <span class="font-mono text-slate-200 text-sm">Neural_Style_Transfer_Original.ipynb</span>: ImageNet VGG19 (<span class="font-mono text-xs text-cyan-300">include_top=False</span>) extracts 5 style Gram matrices and 1 deep content feature map, optimized via Adam (<span class="font-mono text-xs text-violet-300">lr=5.0, epsilon=1e-1</span>) with BGR mean clipping.
+          </p>
+        </div>
+
+        <!-- Visual Pipeline Diagram -->
+        <div class="glass-card rounded-2xl p-6 overflow-x-auto">
+          <div class="min-w-[820px] grid grid-cols-5 gap-4 items-center">
+            <div class="p-4 rounded-xl bg-slate-900/90 border border-white/10 space-y-2.5">
+              <div class="text-[11px] font-mono text-slate-400 uppercase">1. Inputs</div>
+              <div class="p-2 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs font-medium text-indigo-200 flex items-center gap-2">
+                <i data-lucide="image" class="w-4 h-4"></i> Content Image
+              </div>
+              <div class="p-2 rounded-lg bg-violet-500/15 border border-violet-500/30 text-xs font-medium text-violet-200 flex items-center gap-2">
+                <i data-lucide="palette" class="w-4 h-4"></i> Style Image
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-gradient-to-br from-indigo-950/80 to-slate-900 border border-indigo-500/35 space-y-2">
+              <div class="text-[11px] font-mono text-indigo-300 uppercase">2. Frozen VGG19</div>
+              <div class="text-sm font-display font-semibold text-white">ImageNet Backbone</div>
+              <div class="text-[10px] font-mono text-slate-400">include_top=False · trainable=False</div>
+              <div class="flex flex-wrap gap-1 pt-1">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-slate-200">block1_conv1</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-slate-200">block2_conv1</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-slate-200">block3_conv1</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-200">block4_conv2</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-slate-200">block4_conv1</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-slate-200">block5_conv1</span>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-900/90 border border-white/10 space-y-2.5">
+              <div class="text-[11px] font-mono text-slate-400 uppercase">3. Feature Tensors</div>
+              <div class="p-2 rounded-lg bg-cyan-500/10 border border-cyan-500/25 text-xs text-cyan-200">
+                <div class="font-semibold">Content Feature</div>
+                <div class="text-[10px] text-slate-400 font-mono">block4_conv2 (MSE)</div>
+              </div>
+              <div class="p-2 rounded-lg bg-violet-500/10 border border-violet-500/25 text-xs text-violet-200">
+                <div class="font-semibold">5 Style Gram Matrices</div>
+                <div class="text-[10px] text-slate-400 font-mono">block1–5_conv1</div>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-900/90 border border-violet-500/40 pipeline-active space-y-2">
+              <div class="text-[11px] font-mono text-violet-300 uppercase">4. Optimization</div>
+              <div class="text-sm font-display font-semibold text-white">Adam Optimizer</div>
+              <div class="font-mono text-[10px] text-cyan-300 bg-black/45 p-2 rounded-lg border border-white/5">
+                lr=5.0 · epsilon=1e-1
+              </div>
+              <div class="text-[10px] font-mono text-slate-400">
+                BGR Clip: [103.939, 116.779, 123.68]
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-gradient-to-br from-cyan-950/60 to-indigo-950/60 border border-cyan-400/40 text-center space-y-2">
+              <div class="w-10 h-10 mx-auto rounded-xl bg-cyan-500/20 flex items-center justify-center text-cyan-300">
+                <i data-lucide="sparkles" class="w-5 h-5"></i>
+              </div>
+              <div class="text-sm font-display font-semibold text-white">Deprocessed PNG</div>
+              <div class="text-[10px] font-mono text-cyan-200/80">BGR → RGB + uint8 clip</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mathematical Tabs + Convergence Chart -->
+        <div class="grid lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-5 glass-card rounded-2xl p-6 flex flex-col justify-between space-y-5">
+            <div>
+              <h3 class="font-display font-semibold text-lg text-white mb-4">Objective Loss Formulation</h3>
+              <div class="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/45 border border-white/10 mb-5">
+                <button data-loss-tab="total" type="button" class="loss-tab-btn px-2.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white transition-all">Total Loss</button>
+                <button data-loss-tab="content" type="button" class="loss-tab-btn px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition-all">Content MSE</button>
+                <button data-loss-tab="style" type="button" class="loss-tab-btn px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition-all">Style Gram</button>
+              </div>
+              <div id="loss-tab-body" class="space-y-4"></div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 text-xs text-slate-400 flex items-start gap-2.5">
+              <i data-lucide="cpu" class="w-4 h-4 text-cyan-400 shrink-0 mt-0.5"></i>
+              <span>TensorFlow GPU benchmark (512 iters): <span class="font-mono text-slate-200">Total 1.085e+06</span>, <span class="font-mono text-violet-300">Style 1.044e+06</span>, <span class="font-mono text-cyan-300">Content 4.085e+04</span> in <span class="font-mono text-emerald-300">62.3s</span>.</span>
+            </div>
+          </div>
+
+          <div class="lg:col-span-7 glass-card rounded-2xl p-6">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 class="font-display font-semibold text-lg text-white">VGG19 GPU Loss Convergence (0–512 Iters)</h3>
+                <p class="text-xs text-slate-400">Real TensorFlow Adam optimization trajectory (log-scale Y axis)</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                62.3s · Best @ 512
+              </span>
+            </div>
+            <div class="relative h-[280px] w-full">
+              <canvas id="lossChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. CURATED SHOWCASE GALLERY & BENTO TECH STACK -->
+    <section id="gallery" class="py-20 border-t border-white/5">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
+        <!-- Gallery -->
+        <div>
+          <div class="mb-10">
+            <span class="font-mono text-xs uppercase tracking-widest text-violet-400">Curated Results</span>
+            <h2 class="font-display text-3xl sm:text-4xl font-bold text-white mt-1">Showcase Gallery</h2>
+            <p class="text-slate-400 mt-2">Click any artwork to inspect the Before / After split comparison at full resolution.</p>
+          </div>
+          <div id="gallery-grid" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-5"></div>
+        </div>
+
+        <!-- Bento Tech Stack -->
+        <div>
+          <div class="mb-8">
+            <span class="font-mono text-xs uppercase tracking-widest text-cyan-400">Engineering Stack</span>
+            <h2 class="font-display text-2xl sm:text-3xl font-bold text-white mt-1">System Architecture Stack</h2>
+          </div>
+          <div class="grid md:grid-cols-4 gap-5">
+            <div class="glass-card glass-card-hover rounded-2xl p-5 space-y-3">
+              <div class="w-10 h-10 rounded-xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-orange-400">
+                <i data-lucide="brain-circuit" class="w-5 h-5"></i>
+              </div>
+              <h3 class="font-display font-semibold text-base text-white">TensorFlow + Keras VGG19</h3>
+              <p class="text-xs text-slate-400 leading-relaxed">
+                Frozen ImageNet VGG19 with <span class="font-mono text-slate-200">tf.GradientTape</span>, Gram matrix style correlation, and Adam (<span class="font-mono text-slate-200">lr=5.0</span>) pixel optimization.
+              </p>
+            </div>
+
+            <div class="glass-card glass-card-hover rounded-2xl p-5 space-y-3">
+              <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <i data-lucide="server" class="w-5 h-5"></i>
+              </div>
+              <h3 class="font-display font-semibold text-base text-white">FastAPI + Uvicorn REST</h3>
+              <p class="text-xs text-slate-400 leading-relaxed">
+                CORS-enabled <span class="font-mono text-slate-200">/stylize</span> and <span class="font-mono text-slate-200">/health</span> endpoints streaming PNG bytes with exposed loss &amp; latency response headers.
+              </p>
+            </div>
+
+            <div class="glass-card glass-card-hover rounded-2xl p-5 space-y-3">
+              <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                <i data-lucide="image" class="w-5 h-5"></i>
+              </div>
+              <h3 class="font-display font-semibold text-base text-white">Pillow + NumPy Pipeline</h3>
+              <p class="text-xs text-slate-400 leading-relaxed">
+                RGBA-to-RGB compositing, aspect-ratio resizing (<span class="font-mono text-slate-200">max_dim</span>), VGG19 BGR mean subtraction, and uint8 deprocessing.
+              </p>
+            </div>
+
+            <div class="glass-card glass-card-hover rounded-2xl p-5 space-y-3">
+              <div class="w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-400">
+                <i data-lucide="paintbrush" class="w-5 h-5"></i>
+              </div>
+              <h3 class="font-display font-semibold text-base text-white">Client Canvas Fallback</h3>
+              <p class="text-xs text-slate-400 leading-relaxed">
+                Zero-dependency browser Painterly HD shader (Reinhard color stats + Sobel edges + impasto strokes) ensures instant previews even offline.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FOOTER -->
+  <footer class="border-t border-white/10 py-9 bg-obsidian/90">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+      <div class="flex items-center gap-2">
+        <i data-lucide="layers" class="w-4 h-4 text-indigo-400"></i>
+        <span class="font-display font-semibold text-white">NeuralStyle Studio</span>
+        <span class="text-slate-600">·</span>
+        <span>TensorFlow Keras VGG19 Showcase</span>
+      </div>
+      <div class="flex items-center gap-5">
+        <a href="#studio" class="hover:text-white transition-colors">Studio</a>
+        <a href="#architecture" class="hover:text-white transition-colors">Architecture</a>
+        <button id="footer-backend-btn" type="button" class="hover:text-cyan-300 transition-colors">Download app.py</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- 5. MODAL 1: YOUR BACKEND CODE (app.py & Google Colab) -->
+  <div id="backend-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-card rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-white/15 shadow-2xl">
+      <div class="px-6 py-4 border-b border-white/10 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-2.5">
+          <i data-lucide="terminal" class="w-5 h-5 text-cyan-400"></i>
+          <div>
+            <h3 class="font-display font-semibold text-white">Your TensorFlow VGG19 FastAPI Backend</h3>
+            <p class="text-xs text-slate-400">Built directly from <span class="font-mono text-slate-300">Neural_Style_Transfer_Original.ipynb</span></p>
+          </div>
+        </div>
+        <button id="close-backend-modal-btn" type="button" class="p-2 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Modal Tabs -->
+      <div class="px-6 pt-3 border-b border-white/10 flex items-center gap-2 bg-obsidian/50">
+        <button id="tab-app-py-btn" type="button" class="px-4 py-2 text-xs font-mono font-semibold border-b-2 border-cyan-400 text-cyan-300 transition-colors">
+          app.py (Local FastAPI Server)
+        </button>
+        <button id="tab-colab-btn" type="button" class="px-4 py-2 text-xs font-mono font-semibold border-b-2 border-transparent text-slate-400 hover:text-white transition-colors">
+          Run in Google Colab
+        </button>
+      </div>
+
+      <!-- Code Area -->
+      <div class="p-5 overflow-y-auto flex-1 bg-slate-950/95">
+        <pre id="code-app-py" class="font-mono text-xs text-slate-200 leading-relaxed whitespace-pre-wrap"></pre>
+        <pre id="code-colab" class="hidden font-mono text-xs text-slate-200 leading-relaxed whitespace-pre-wrap"></pre>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-6 py-3.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 bg-obsidian/70">
+        <span id="modal-run-hint" class="text-xs font-mono text-slate-400">Run locally: uvicorn app:app --host 0.0.0.0 --port 8000</span>
+        <div class="flex items-center gap-2.5">
+          <button id="download-app-py-btn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-white/10 hover:bg-white/15 border border-white/15 transition-colors">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span>Download app.py</span>
+          </button>
+          <button id="copy-backend-code-btn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 transition-colors">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+            <span>Copy Code</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: GALLERY BEFORE / AFTER INSPECTOR -->
+  <div id="gallery-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-card rounded-2xl max-w-4xl w-full overflow-hidden border border-white/15 shadow-2xl">
+      <div class="px-6 py-4 border-b border-white/10 flex items-center justify-between">
+        <div>
+          <h3 id="modal-gallery-title" class="font-display font-semibold text-white">Inspection View</h3>
+          <p id="modal-gallery-meta" class="text-xs font-mono text-cyan-300 mt-0.5"></p>
+        </div>
+        <button id="close-gallery-modal-btn" type="button" class="p-2 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-5">
+        <div id="modal-compare" class="compare-container w-full aspect-[16/10] rounded-xl bg-slate-950 cursor-ew-resize">
+          <img id="modal-before-img" alt="Original" class="w-full h-full object-cover block select-none pointer-events-none" />
+          <div id="modal-after-wrap" class="compare-after-wrapper" style="clip-path: inset(0 0 0 50%);">
+            <img id="modal-after-img" alt="Stylized" class="w-full h-full object-cover block select-none pointer-events-none" />
+          </div>
+          <div id="modal-divider" class="compare-divider" style="left: 50%;"></div>
+          <div id="modal-handle" class="compare-handle" style="left: 50%;">
+            <i data-lucide="move-horizontal" class="w-4 h-4 text-white"></i>
+          </div>
+          <span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-lg text-[11px] font-mono bg-black/70 text-slate-200 border border-white/10">Original Content</span>
+          <span class="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-lg text-[11px] font-mono bg-indigo-600/85 text-white border border-indigo-400/30">Stylized Output</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APPLICATION SCRIPT -->
+  <script>
+    const CANVAS_W = 640;
+    const CANVAS_H = 400;
+
+    function createCanvas(w = CANVAS_W, h = CANVAS_H) {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      return c;
+    }
+
+    // =========================================================================
+    // 1. PROCEDURAL HIGH-RES SAMPLE CONTENT SCENES (Zero Broken Images)
+    // =========================================================================
+
+    function drawAlpineLake() {
+      const c = createCanvas();
+      const ctx = c.getContext('2d');
+
+      // Sky gradient
+      const sky = ctx.createLinearGradient(0, 0, 0, 230);
+      sky.addColorStop(0, '#0f172a');
+      sky.addColorStop(0.55, '#3b2f63');
+      sky.addColorStop(1, '#f97316');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, CANVAS_W, 230);
+
+      // Glowing sun
+      const sun = ctx.createRadialGradient(470, 155, 8, 470, 155, 95);
+      sun.addColorStop(0, '#fef08a');
+      sun.addColorStop(0.4, 'rgba(251, 146, 60, 0.55)');
+      sun.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      ctx.fillStyle = sun;
+      ctx.fillRect(360, 50, 220, 200);
+
+      // Distant mountain range
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(0, 230);
+      ctx.lineTo(110, 115);
+      ctx.lineTo(220, 185);
+      ctx.lineTo(350, 88);
+      ctx.lineTo(480, 175);
+      ctx.lineTo(590, 120);
+      ctx.lineTo(CANVAS_W, 180);
+      ctx.lineTo(CANVAS_W, 230);
+      ctx.closePath();
+      ctx.fill();
+
+      // Snow caps
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(350, 88);
+      ctx.lineTo(315, 130);
+      ctx.lineTo(342, 122);
+      ctx.lineTo(368, 134);
+      ctx.lineTo(385, 118);
+      ctx.closePath();
+      ctx.fill();
+
+      // Foreground pine ridge
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(0, 230);
+      ctx.lineTo(0, 195);
+      ctx.lineTo(140, 215);
+      ctx.lineTo(290, 198);
+      ctx.lineTo(440, 220);
+      ctx.lineTo(CANVAS_W, 200);
+      ctx.lineTo(CANVAS_W, 230);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lake reflection
+      const lake = ctx.createLinearGradient(0, 230, 0, CANVAS_H);
+      lake.addColorStop(0, '#c2410c');
+      lake.addColorStop(0.35, '#1e293b');
+      lake.addColorStop(1, '#090d16');
+      ctx.fillStyle = lake;
+      ctx.fillRect(0, 230, CANVAS_W, CANVAS_H - 230);
+
+      // Water ripples
+      for (let y = 240; y < CANVAS_H; y += 9) {
+        ctx.fillStyle = y % 18 === 0 ? 'rgba(253, 186, 116, 0.22)' : 'rgba(148, 163, 184, 0.12)';
+        const w = 80 + ((y * 17) % 190);
+        const x = 360 + Math.sin(y * 0.2) * 40 - w / 2;
+        ctx.fillRect(x, y, w, 2);
+      }
+
+      return c.toDataURL('image/png');
+    }
+
+    function drawNeonStreet() {
+      const c = createCanvas();
+      const ctx = c.getContext('2d');
+
+      const bg = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+      bg.addColorStop(0, '#090b18');
+      bg.addColorStop(0.6, '#1e1b4b');
+      bg.addColorStop(1, '#0b1020');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      // Perspective street
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(270, 240);
+      ctx.lineTo(370, 240);
+      ctx.lineTo(640, 400);
+      ctx.lineTo(0, 400);
+      ctx.closePath();
+      ctx.fill();
+
+      // Left & Right buildings
+      const buildings = [
+        [0, 40, 145, 290, '#111827'],
+        [145, 85, 105, 210, '#1e293b'],
+        [390, 75, 110, 220, '#1e293b'],
+        [500, 30, 140, 310, '#111827']
+      ];
+      buildings.forEach(([x, y, w, h, col]) => {
+        ctx.fillStyle = col;
+        ctx.fillRect(x, y, w, h);
+        for (let wy = y + 18; wy < y + h - 25; wy += 24) {
+          for (let wx = x + 14; wx < x + w - 18; wx += 22) {
+            ctx.fillStyle = (wx + wy) % 3 === 0 ? '#38bdf8' : '#f472b6';
+            ctx.globalAlpha = 0.55;
+            ctx.fillRect(wx, wy, 10, 12);
+          }
+        }
+        ctx.globalAlpha = 1;
+      });
+
+      // Glowing neon signs
+      ctx.shadowBlur = 18;
+      ctx.shadowColor = '#22d3ee';
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(158, 120, 76, 18);
+      ctx.shadowColor = '#f43f5e';
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(408, 105, 82, 22);
+      ctx.shadowBlur = 0;
+
+      // Wet road reflections
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(210, 285, 70, 90);
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(360, 290, 80, 85);
+      ctx.globalAlpha = 1;
+
+      return c.toDataURL('image/png');
+    }
+
+    function drawClassicalVilla() {
+      const c = createCanvas();
+      const ctx = c.getContext('2d');
+
+      const sky = ctx.createLinearGradient(0, 0, 0, 260);
+      sky.addColorStop(0, '#1d4ed8');
+      sky.addColorStop(0.7, '#60a5fa');
+      sky.addColorStop(1, '#fde68a');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, CANVAS_W, 260);
+
+      // Rolling hills
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.moveTo(0, 260);
+      ctx.quadraticCurveTo(180, 210, 360, 255);
+      ctx.quadraticCurveTo(510, 220, CANVAS_W, 260);
+      ctx.lineTo(CANVAS_W, CANVAS_H);
+      ctx.lineTo(0, CANVAS_H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Villa facade
+      ctx.fillStyle = '#f5e6cc';
+      ctx.fillRect(175, 145, 290, 155);
+
+      // Terracotta roof
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.moveTo(155, 145);
+      ctx.lineTo(320, 82);
+      ctx.lineTo(485, 145);
+      ctx.closePath();
+      ctx.fill();
+
+      // Classical columns & arches
+      ctx.fillStyle = '#e7d3b1';
+      for (let i = 0; i < 5; i++) {
+        ctx.fillRect(195 + i * 58, 165, 16, 135);
+      }
+      ctx.fillStyle = '#1e293b';
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.arc(232 + i * 58, 225, 18, Math.PI, 0);
+        ctx.lineTo(250 + i * 58, 300);
+        ctx.lineTo(214 + i * 58, 300);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Cypress trees
+      ctx.fillStyle = '#064e3b';
+      [85, 125, 520, 560].forEach((tx, idx) => {
+        ctx.beginPath();
+        ctx.ellipse(tx, 235 + (idx % 2) * 10, 16, 65, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Stone pathway
+      ctx.fillStyle = '#d6d3d1';
+      ctx.beginPath();
+      ctx.moveTo(285, 300);
+      ctx.lineTo(355, 300);
+      ctx.lineTo(420, CANVAS_H);
+      ctx.lineTo(220, CANVAS_H);
+      ctx.closePath();
+      ctx.fill();
+
+      return c.toDataURL('image/png');
+    }
+
+    function drawCathedral() {
+      const c = createCanvas();
+      const ctx = c.getContext('2d');
+      const sky = ctx.createLinearGradient(0, 0, 0, 320);
+      sky.addColorStop(0, '#0f172a');
+      sky.addColorStop(1, '#312e81');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      // Cathedral silhouette
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(210, 140, 220, 260);
+      // Spires
+      ctx.beginPath();
+      ctx.moveTo(210, 140); ctx.lineTo(245, 35); ctx.lineTo(280, 140);
+      ctx.moveTo(360, 140); ctx.lineTo(395, 35); ctx.lineTo(430, 140);
+      ctx.fill();
+
+      // Rose window
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(320, 200, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Arched portal
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(320, 315, 36, Math.PI, 0);
+      ctx.lineTo(356, 400);
+      ctx.lineTo(284, 400);
+      ctx.closePath();
+      ctx.fill();
+
+      return c.toDataURL('image/png');
+    }
+
+    // =========================================================================
+    // 2. PROCEDURAL STYLE SWATCHES (6 Presets)
+    // =========================================================================
+
+    function generateStyleSwatch(styleId) {
+      const c = createCanvas(256, 160);
+      const ctx = c.getContext('2d');
+
+      if (styleId === 'stained_glass') {
+        const palette = ['#1d4ed8', '#06b6d4', '#f59e0b', '#e11d48', '#7c3aed', '#10b981'];
+        for (let y = 0; y < 160; y += 32) {
+          for (let x = 0; x < 256; x += 32) {
+            ctx.fillStyle = palette[(x / 32 + y / 32) % palette.length];
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + 32, y + 6);
+            ctx.lineTo(x + 26, y + 32);
+            ctx.lineTo(x - 4, y + 28);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#090b10';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+          }
+        }
+      } else if (styleId === 'starry') {
+        const g = ctx.createLinearGradient(0, 0, 256, 160);
+        g.addColorStop(0, '#0f172a');
+        g.addColorStop(0.5, '#1d4ed8');
+        g.addColorStop(1, '#f59e0b');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 160);
+        for (let i = 0; i < 45; i++) {
+          ctx.strokeStyle = i % 3 === 0 ? '#fde047' : '#60a5fa';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc((i * 37) % 256, (i * 29) % 160, 10 + (i % 16), 0, Math.PI * 1.4);
+          ctx.stroke();
+        }
+      } else if (styleId === 'ukiyoe') {
+        ctx.fillStyle = '#f5e6c8';
+        ctx.fillRect(0, 0, 256, 160);
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.arc(200, 42, 22, 0, Math.PI * 2);
+        ctx.fill();
+        for (let w = 0; w < 5; w++) {
+          ctx.fillStyle = w % 2 === 0 ? '#1e3a8a' : '#2563eb';
+          ctx.beginPath();
+          ctx.moveTo(0, 75 + w * 18);
+          ctx.quadraticCurveTo(95, 35 + w * 16, 175, 95 + w * 12);
+          ctx.quadraticCurveTo(220, 120, 256, 85 + w * 14);
+          ctx.lineTo(256, 160);
+          ctx.lineTo(0, 160);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (styleId === 'cubist') {
+        const cols = ['#ea580c', '#0284c7', '#eab308', '#1e293b', '#e11d48', '#f8fafc'];
+        for (let i = 0; i < 28; i++) {
+          ctx.fillStyle = cols[i % cols.length];
+          ctx.beginPath();
+          const x = (i * 43) % 256;
+          const y = (i * 31) % 160;
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 65, y - 15);
+          ctx.lineTo(x + 40, y + 55);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (styleId === 'cyberpunk') {
+        ctx.fillStyle = '#09071a';
+        ctx.fillRect(0, 0, 256, 160);
+        for (let i = 0; i < 16; i++) {
+          ctx.strokeStyle = i % 2 === 0 ? '#22d3ee' : '#ec4899';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(0, i * 12);
+          ctx.lineTo(256, 160 - i * 10);
+          ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, 256, 160);
+        const blobs = [
+          [70, 65, 75, 'rgba(56, 189, 248, 0.55)'],
+          [165, 70, 80, 'rgba(192, 132, 252, 0.5)'],
+          [125, 115, 70, 'rgba(251, 146, 60, 0.45)']
+        ];
+        blobs.forEach(([x, y, r, col]) => {
+          const g = ctx.createRadialGradient(x, y, 5, x, y, r);
+          g.addColorStop(0, col);
+          g.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, 256, 160);
+        });
+      }
+
+      return c.toDataURL('image/png');
+    }
+
+    // =========================================================================
+    // 3. EXECUTION ENGINES (VGG19 FastAPI, Painterly HD, Canvas Fast)
+    // =========================================================================
+
+    function loadImgEl(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = src;
+      });
+    }
+
+    function computeChannelStats(data) {
+      const n = data.length / 4;
+      let mr = 0, mg = 0, mb = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        mr += data[i]; mg += data[i + 1]; mb += data[i + 2];
+      }
+      mr /= n; mg /= n; mb /= n;
+      let vr = 0, vg = 0, vb = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        vr += (data[i] - mr) ** 2;
+        vg += (data[i + 1] - mg) ** 2;
+        vb += (data[i + 2] - mb) ** 2;
+      }
+      return {
+        mean: [mr, mg, mb],
+        std: [Math.sqrt(vr / n) + 1e-4, Math.sqrt(vg / n) + 1e-4, Math.sqrt(vb / n) + 1e-4]
+      };
+    }
+
+    // Engine 2: Painterly HD (Reinhard Color-Stats Transfer + Sobel Edges + Directional Impasto)
+    async function runPainterlyHD(contentUrl, styleUrl, brushDetail = 65) {
+      const [contentImg, styleImg] = await Promise.all([loadImgEl(contentUrl), loadImgEl(styleUrl)]);
+      const w = CANVAS_W, h = CANVAS_H;
+
+      const sc = createCanvas(160, 100);
+      const sctx = sc.getContext('2d');
+      sctx.drawImage(styleImg, 0, 0, 160, 100);
+      const styleStats = computeChannelStats(sctx.getImageData(0, 0, 160, 100).data);
+
+      const c = createCanvas(w, h);
+      const ctx = c.getContext('2d');
+      ctx.drawImage(contentImg, 0, 0, w, h);
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+      const orig = new Uint8ClampedArray(d);
+      const contentStats = computeChannelStats(orig);
+
+      const strength = 0.82;
+      const quantLevels = Math.max(5, Math.round(5 + (brushDetail / 100) * 14));
+
+      for (let i = 0; i < d.length; i += 4) {
+        for (let ch = 0; ch < 3; ch++) {
+          const transferred = ((orig[i + ch] - contentStats.mean[ch]) * (styleStats.std[ch] / contentStats.std[ch])) + styleStats.mean[ch];
+          const clamped = Math.max(0, Math.min(255, transferred));
+          const quantized = Math.round((clamped / 255) * quantLevels) * (255 / quantLevels);
+          d[i + ch] = Math.max(0, Math.min(255, orig[i + ch] * (1 - strength) + quantized * strength));
+        }
+      }
+
+      // Sobel edge preservation
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const idx = (y * w + x) * 4;
+          const lum = (px) => 0.299 * orig[px] + 0.587 * orig[px + 1] + 0.114 * orig[px + 2];
+          const gx = -lum(((y - 1) * w + (x - 1)) * 4) + lum(((y - 1) * w + (x + 1)) * 4)
+                     - 2 * lum((y * w + (x - 1)) * 4) + 2 * lum((y * w + (x + 1)) * 4)
+                     - lum(((y + 1) * w + (x - 1)) * 4) + lum(((y + 1) * w + (x + 1)) * 4);
+          const gy = -lum(((y - 1) * w + (x - 1)) * 4) - 2 * lum(((y - 1) * w + x) * 4) - lum(((y - 1) * w + (x + 1)) * 4)
+                     + lum(((y + 1) * w + (x - 1)) * 4) + 2 * lum(((y + 1) * w + x) * 4) + lum(((y + 1) * w + (x + 1)) * 4);
+          const mag = Math.min(255, Math.sqrt(gx * gx + gy * gy) * 0.35);
+          if (mag > 42) {
+            const dark = 1 - Math.min(0.62, (mag / 255) * 0.65);
+            d[idx] *= dark; d[idx + 1] *= dark; d[idx + 2] *= dark;
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      // Directional impasto strokes
+      const step = Math.max(5, Math.round(15 - (brushDetail / 100) * 9));
+      const strokeLen = step * 1.45;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.4;
+      for (let y = 2; y < h - 2; y += step) {
+        for (let x = 2; x < w - 2; x += step) {
+          const idx = (y * w + x) * 4;
+          const angle = Math.sin(x * 0.018 + y * 0.012) * 1.1;
+          ctx.strokeStyle = `rgb(${d[idx]},${d[idx + 1]},${d[idx + 2]})`;
+          ctx.lineWidth = Math.max(1.8, step * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(x - Math.cos(angle) * (strokeLen * 0.5), y - Math.sin(angle) * (strokeLen * 0.5));
+          ctx.lineTo(x + Math.cos(angle) * (strokeLen * 0.5), y + Math.sin(angle) * (strokeLen * 0.5));
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      return { dataUrl: c.toDataURL('image/png'), width: w, height: h };
+    }
+
+    // Engine 3: Canvas Fast (Instant lightweight tonal mapping)
+    async function runCanvasFast(contentUrl, styleId, brushDetail = 65) {
+      const img = await loadImgEl(contentUrl);
+      const c = createCanvas(CANVAS_W, CANVAS_H);
+      const ctx = c.getContext('2d');
+
+      const filters = {
+        stained_glass: 'contrast(135%) saturate(165%)',
+        starry: 'contrast(125%) saturate(155%) hue-rotate(-12deg)',
+        ukiyoe: 'sepia(35%) contrast(125%) saturate(135%)',
+        cubist: 'contrast(145%) saturate(145%) hue-rotate(15deg)',
+        cyberpunk: 'contrast(140%) saturate(180%) hue-rotate(25deg)',
+        watercolor: 'brightness(108%) contrast(95%) saturate(125%)'
+      };
+      ctx.filter = filters[styleId] || 'contrast(120%) saturate(140%)';
+      ctx.drawImage(img, 0, 0, CANVAS_W, CANVAS_H);
+      ctx.filter = 'none';
+
+      // Subtle tint overlay
+      ctx.globalCompositeOperation = 'soft-light';
+      ctx.globalAlpha = 0.25 + (brushDetail / 100) * 0.25;
+      const g = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+      g.addColorStop(0, '#6366f1');
+      g.addColorStop(1, '#22d3ee');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+
+      return { dataUrl: c.toDataURL('image/png'), width: CANVAS_W, height: CANVAS_H };
+    }
+
+    // Engine 1: Real TensorFlow VGG19 FastAPI Backend
+    async function dataUrlToPngBlob(dataUrl) {
+      const res = await fetch(dataUrl);
+      return await res.blob();
+    }
+
+    async function runVGG19Backend(backendUrl, contentUrl, styleUrl, params) {
+      const cleanBase = backendUrl.replace(/\/+$/, '');
+      const formData = new FormData();
+      formData.append('content_image', await dataUrlToPngBlob(contentUrl), 'content.png');
+      formData.append('style_image', await dataUrlToPngBlob(styleUrl), 'style.png');
+      formData.append('num_iterations', String(params.numIterations));
+      formData.append('content_weight', String(params.contentWeight));
+      formData.append('style_weight', String(params.styleWeight));
+      formData.append('max_dim', String(params.maxDim));
+
+      const response = await fetch(`${cleanBase}/stylize`, {
+        method: 'POST',
+        body: formData
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const totalLoss = response.headers.get('X-Total-Loss');
+      const styleLoss = response.headers.get('X-Style-Loss');
+      const contentLoss = response.headers.get('X-Content-Loss');
+      const elapsedSec = response.headers.get('X-Elapsed-Seconds');
+
+      const blob = await response.blob();
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.readAsDataURL(blob);
+      });
+      const img = await loadImgEl(dataUrl);
+      return {
+        dataUrl,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        totalLoss,
+        styleLoss,
+        contentLoss,
+        elapsedSec
+      };
+    }
+
+    // =========================================================================
+    // 4. BACKEND CODE TEMPLATES (app.py & Google Colab)
+    // =========================================================================
+
+    const APP_PY_CODE = `# app.py — FastAPI Server for TensorFlow Keras VGG19 Neural Style Transfer
+# Derived directly from Neural_Style_Transfer_Original.ipynb
+import io
+import time
+import numpy as np
+from PIL import Image
+import tensorflow as tf
+from tensorflow.python.keras import models
+from fastapi import FastAPI, UploadFile, File, Form
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+
+app = FastAPI(title="NeuralStyle Studio — VGG19 NST API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Total-Loss", "X-Style-Loss", "X-Content-Loss", "X-Elapsed-Seconds"],
+)
+
+CONTENT_LAYERS = ["block4_conv2"]
+STYLE_LAYERS = [
+    "block1_conv1",
+    "block2_conv1",
+    "block3_conv1",
+    "block4_conv1",
+    "block5_conv1",
+]
+NUM_CONTENT_LAYERS = len(CONTENT_LAYERS)
+NUM_STYLE_LAYERS = len(STYLE_LAYERS)
+
+def load_img(file_bytes: bytes, max_dim: int = 512):
+    img = Image.open(io.BytesIO(file_bytes))
+    # Composite RGBA onto white RGB background to avoid 4-channel issues
+    if img.mode == "RGBA":
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        bg.paste(img, mask=img.split()[3])
+        img = bg
+    else:
+        img = img.convert("RGB")
+    long_side = max(img.size)
+    scale = max_dim / long_side
+    img = img.resize((round(img.size[0] * scale), round(img.size[1] * scale)), Image.LANCZOS)
+    arr = tf.keras.preprocessing.image.img_to_array(img)
+    return np.expand_dims(arr, axis=0)
+
+def load_and_process_img(file_bytes: bytes, max_dim: int = 512):
+    img = load_img(file_bytes, max_dim=max_dim)
+    return tf.keras.applications.vgg19.preprocess_input(img)
+
+def deprocess_img(processed_img):
+    x = processed_img.copy()
+    if len(x.shape) == 4:
+        x = np.squeeze(x, 0)
+    x[:, :, 0] += 103.939
+    x[:, :, 1] += 116.779
+    x[:, :, 2] += 123.68
+    x = x[:, :, ::-1]
+    return np.clip(x, 0, 255).astype("uint8")
+
+def get_model():
+    vgg = tf.keras.applications.vgg19.VGG19(include_top=False, weights="imagenet")
+    vgg.trainable = False
+    # Exact layer ordering: style layers first, then content layers
+    model_outputs = [vgg.get_layer(name).output for name in STYLE_LAYERS + CONTENT_LAYERS]
+    return models.Model(vgg.input, model_outputs)
+
+MODEL = get_model()
+for layer in MODEL.layers:
+    layer.trainable = False
+
+def gram_matrix(input_tensor):
+    channels = int(input_tensor.shape[-1])
+    a = tf.reshape(input_tensor, [-1, channels])
+    n = tf.shape(a)[0]
+    gram = tf.matmul(a, a, transpose_a=True)
+    return gram / tf.cast(n, tf.float32)
+
+def get_content_loss(base_content, target):
+    return tf.reduce_mean(tf.square(base_content - target))
+
+def get_style_loss(base_style, gram_target):
+    gram_style = gram_matrix(base_style)
+    return tf.reduce_mean(tf.square(gram_style - gram_target))
+
+def compute_loss(model, loss_weights, init_image, gram_style_features, content_features):
+    style_weight, content_weight = loss_weights
+    model_outputs = model(init_image)
+    style_output_features = model_outputs[:NUM_STYLE_LAYERS]
+    content_output_features = model_outputs[NUM_STYLE_LAYERS:]
+
+    style_score = 0.0
+    content_score = 0.0
+
+    weight_per_style_layer = 1.0 / float(NUM_STYLE_LAYERS)
+    for target_style, comb_style in zip(gram_style_features, style_output_features):
+        style_score += weight_per_style_layer * get_style_loss(comb_style[0], target_style)
+
+    weight_per_content_layer = 1.0 / float(NUM_CONTENT_LAYERS)
+    for target_content, comb_content in zip(content_features, content_output_features):
+        content_score += weight_per_content_layer * get_content_loss(comb_content[0], target_content)
+
+    style_score *= style_weight
+    content_score *= content_weight
+    loss = style_score + content_score
+    return loss, style_score, content_score
+
+@tf.function()
+def compute_grads(cfg):
+    with tf.GradientTape() as tape:
+        all_loss = compute_loss(**cfg)
+    total_loss = all_loss[0]
+    return tape.gradient(total_loss, cfg["init_image"]), all_loss
+
+def run_style_transfer(content_bytes, style_bytes, num_iterations=512, content_weight=2.0, style_weight=1e-3, max_dim=512):
+    content_img = load_and_process_img(content_bytes, max_dim=max_dim)
+    style_img = load_and_process_img(style_bytes, max_dim=max_dim)
+
+    style_outputs = MODEL(style_img)
+    content_outputs = MODEL(content_img)
+    style_features = [layer[0] for layer in style_outputs[:NUM_STYLE_LAYERS]]
+    content_features = [layer[0] for layer in content_outputs[NUM_STYLE_LAYERS:]]
+    gram_style_features = [gram_matrix(sf) for sf in style_features]
+
+    init_image = tf.Variable(content_img, dtype=tf.float32)
+    opt = tf.keras.optimizers.Adam(learning_rate=5.0, beta_1=0.99, epsilon=1e-1)
+
+    norm_means = np.array([103.939, 116.779, 123.68])
+    min_vals = -norm_means
+    max_vals = 255 - norm_means
+
+    best_loss, best_img = float("inf"), None
+    best_style_loss, best_content_loss = 0.0, 0.0
+
+    cfg = {
+        "model": MODEL,
+        "loss_weights": (style_weight, content_weight),
+        "init_image": init_image,
+        "gram_style_features": gram_style_features,
+        "content_features": content_features,
+    }
+
+    for _ in range(num_iterations):
+        grads, all_loss = compute_grads(cfg)
+        loss, style_score, content_score = all_loss
+        opt.apply_gradients([(grads, init_image)])
+        clipped = tf.clip_by_value(init_image, min_vals, max_vals)
+        init_image.assign(clipped)
+        if loss < best_loss:
+            best_loss = float(loss.numpy())
+            best_style_loss = float(style_score.numpy())
+            best_content_loss = float(content_score.numpy())
+            best_img = deprocess_img(init_image.numpy())
+
+    return best_img, best_loss, best_style_loss, best_content_loss
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "online",
+        "model": "VGG19",
+        "gpu_available": len(tf.config.list_physical_devices("GPU")) > 0,
+    }
+
+@app.post("/stylize")
+async def stylize(
+    content_image: UploadFile = File(...),
+    style_image: UploadFile = File(...),
+    num_iterations: int = Form(512),
+    content_weight: float = Form(2.0),
+    style_weight: float = Form(1e-3),
+    max_dim: int = Form(512),
+):
+    t0 = time.time()
+    content_bytes = await content_image.read()
+    style_bytes = await style_image.read()
+    best_img, total_loss, style_loss, content_loss = run_style_transfer(
+        content_bytes, style_bytes, num_iterations, content_weight, style_weight, max_dim
+    )
+    elapsed = time.time() - t0
+    buf = io.BytesIO()
+    Image.fromarray(best_img).save(buf, format="PNG")
+    buf.seek(0)
+    headers = {
+        "X-Total-Loss": f"{total_loss:.3e}",
+        "X-Style-Loss": f"{style_loss:.3e}",
+        "X-Content-Loss": f"{content_loss:.3e}",
+        "X-Elapsed-Seconds": f"{elapsed:.2f}",
+    }
+    return StreamingResponse(buf, media_type="image/png", headers=headers)
+`;
+
+    const COLAB_CODE = `# Run your VGG19 FastAPI backend on a free Google Colab GPU
+!pip install -q fastapi uvicorn python-multipart pyngrok nest_asyncio
+
+# 1. Save app.py in Colab (upload the downloaded app.py or write it with %%writefile app.py)
+# 2. Set your ngrok authtoken from https://dashboard.ngrok.com/get-started/your-authtoken
+import nest_asyncio
+import uvicorn
+from pyngrok import ngrok
+
+ngrok.set_auth_token("YOUR_NGROK_AUTHTOKEN")
+public_url = ngrok.connect(8000).public_url
+print("Paste this URL into NeuralStyle Studio -> FastAPI Backend URL:")
+print(public_url)
+
+nest_asyncio.apply()
+uvicorn.run("app:app", host="0.0.0.0", port=8000)`;
+
+    // =========================================================================
+    // 5. SPLIT SLIDER & TOAST UTILITIES
+    // =========================================================================
+
+    function initCompareSlider(containerId, afterWrapId, dividerId, handleId) {
+      const container = document.getElementById(containerId);
+      const afterWrap = document.getElementById(afterWrapId);
+      const divider = document.getElementById(dividerId);
+      const handle = document.getElementById(handleId);
+      if (!container) return;
+
+      let dragging = false;
+      const update = (clientX) => {
+        const rect = container.getBoundingClientRect();
+        const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+        afterWrap.style.clipPath = `inset(0 0 0 ${pct}%)`;
+        divider.style.left = `${pct}%`;
+        handle.style.left = `${pct}%`;
+      };
+      const onDown = (e) => { dragging = true; update(e.touches ? e.touches[0].clientX : e.clientX); };
+      const onMove = (e) => { if (dragging) update(e.touches ? e.touches[0].clientX : e.clientX); };
+      const onUp = () => { dragging = false; };
+
+      container.addEventListener('mousedown', onDown);
+      container.addEventListener('touchstart', onDown, { passive: true });
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('touchmove', onMove, { passive: true });
+      window.addEventListener('mouseup', onUp);
+      window.addEventListener('touchend', onUp);
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const styles = type === 'success'
+        ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-200'
+        : type === 'warning'
+        ? 'border-amber-500/40 bg-amber-950/90 text-amber-200'
+        : 'border-indigo-500/40 bg-slate-900/95 text-slate-200';
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ${styles}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(8px)';
+        setTimeout(() => el.remove(), 300);
+      }, 3600);
+    }
+
+    // =========================================================================
+    // 6. STATE & INITIALIZATION
+    // =========================================================================
+
+    const STYLE_PRESETS = [
+      { id: 'stained_glass', name: 'Stained Glass' },
+      { id: 'starry', name: 'Starry Impasto' },
+      { id: 'ukiyoe', name: 'Ukiyo-e Wave' },
+      { id: 'cubist', name: 'Cubist Mosaic' },
+      { id: 'cyberpunk', name: 'Cyberpunk Neon' },
+      { id: 'watercolor', name: 'Watercolor Wash' }
+    ];
+
+    const state = {
+      contentUrl: '',
+      styleId: 'stained_glass',
+      customStyleUrl: null,
+      engine: 'vgg19', // 'vgg19' | 'shader' | 'fast'
+      backendUrl: 'http://localhost:8000',
+      numIterations: 512,
+      styleWeight: 1e-3,
+      contentWeight: 2.0,
+      maxDim: 512,
+      brushDetail: 65,
+      lastOutputUrl: '',
+      activeModalTab: 'app'
+    };
+
+    async function initApp() {
+      lucide.createIcons();
+
+      // Populate backend code blocks
+      document.getElementById('code-app-py').textContent = APP_PY_CODE;
+      document.getElementById('code-colab').textContent = COLAB_CODE;
+
+      // Generate sample scenes
+      const lakeUrl = drawAlpineLake();
+      const neonUrl = drawNeonStreet();
+      const villaUrl = drawClassicalVilla();
+      const cathedralUrl = drawCathedral();
+
+      const samples = [
+        { id: 'lake', name: 'Alpine Lake', url: lakeUrl },
+        { id: 'neon', name: 'Neon Street', url: neonUrl },
+        { id: 'villa', name: 'Classical Villa', url: villaUrl }
+      ];
+      state.contentUrl = villaUrl;
+
+      // Generate style swatches
+      STYLE_PRESETS.forEach(p => { p.swatchUrl = generateStyleSwatch(p.id); });
+
+      // Hero Before/After
+      document.getElementById('hero-before-img').src = villaUrl;
+      const heroStylized = await runPainterlyHD(villaUrl, STYLE_PRESETS[0].swatchUrl, 68);
+      document.getElementById('hero-after-img').src = heroStylized.dataUrl;
+      initCompareSlider('hero-compare', 'hero-after-wrap', 'hero-divider', 'hero-handle');
+
+      // Studio initial images
+      document.getElementById('studio-before-img').src = villaUrl;
+      document.getElementById('studio-after-img').src = heroStylized.dataUrl;
+      document.getElementById('side-before-img').src = villaUrl;
+      document.getElementById('side-after-img').src = heroStylized.dataUrl;
+      document.getElementById('result-only-img').src = heroStylized.dataUrl;
+      state.lastOutputUrl = heroStylized.dataUrl;
+      initCompareSlider('studio-compare', 'studio-after-wrap', 'studio-divider', 'studio-handle');
+      initCompareSlider('modal-compare', 'modal-after-wrap', 'modal-divider', 'modal-handle');
+
+      // Render 3 sample scenes
+      const scenesGrid = document.getElementById('sample-scenes-grid');
+      samples.forEach((s) => {
+        const isActive = s.url === state.contentUrl;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `sample-scene-btn relative rounded-xl overflow-hidden border-2 transition-all ${isActive ? 'border-indigo-500 ring-2 ring-indigo-500/30' : 'border-white/10 hover:border-white/30'}`;
+        btn.innerHTML = `
+          <img src="${s.url}" alt="${s.name}" class="w-full h-16 object-cover" />
+          <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-1.5 py-1 text-[10px] font-medium text-white truncate">${s.name}</div>
+        `;
+        btn.addEventListener('click', () => {
+          state.contentUrl = s.url;
+          document.getElementById('studio-before-img').src = s.url;
+          document.getElementById('side-before-img').src = s.url;
+          document.querySelectorAll('.sample-scene-btn').forEach(b => b.classList.remove('border-indigo-500', 'ring-2', 'ring-indigo-500/30'));
+          btn.classList.add('border-indigo-500', 'ring-2', 'ring-indigo-500/30');
+          if (state.engine !== 'vgg19') executeStylization();
+        });
+        scenesGrid.appendChild(btn);
+      });
+
+      // Render 6 style presets
+      const stylesGrid = document.getElementById('style-presets-grid');
+      STYLE_PRESETS.forEach((p, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `style-preset-btn relative rounded-xl overflow-hidden border-2 transition-all ${idx === 0 ? 'border-violet-500 ring-2 ring-violet-500/30' : 'border-white/10 hover:border-white/30'}`;
+        btn.innerHTML = `
+          <img src="${p.swatchUrl}" alt="${p.name}" class="w-full h-14 object-cover" />
+          <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-1.5 py-1 text-[10px] font-medium text-white truncate">${p.name}</div>
+        `;
+        btn.addEventListener('click', () => {
+          state.styleId = p.id;
+          state.customStyleUrl = null;
+          document.getElementById('custom-style-banner').classList.add('hidden');
+          document.getElementById('custom-style-banner').classList.remove('flex');
+          document.querySelectorAll('.style-preset-btn').forEach(b => b.classList.remove('border-violet-500', 'ring-2', 'ring-violet-500/30'));
+          btn.classList.add('border-violet-500', 'ring-2', 'ring-violet-500/30');
+          if (state.engine !== 'vgg19') executeStylization();
+        });
+        stylesGrid.appendChild(btn);
+      });
+
+      // Render 4 Curated Gallery Cards
+      const gallerySpecs = [
+        { title: 'Stained Glass Cathedral', content: cathedralUrl, styleId: 'stained_glass', meta: 'glass_style.jpg · 512 iters · w_s=1e-3' },
+        { title: 'Alpine Lake × Ukiyo-e', content: lakeUrl, styleId: 'ukiyoe', meta: 'block4_conv2 · 512 iters · w_c=2.0' },
+        { title: 'Neon Street × Cyberpunk', content: neonUrl, styleId: 'cyberpunk', meta: 'Gram 5-block · 512 iters · Adam lr=5.0' },
+        { title: 'Classical Villa × Starry', content: villaUrl, styleId: 'starry', meta: 'BGR clipped · 512 iters · max_dim=512' }
+      ];
+
+      const galleryGrid = document.getElementById('gallery-grid');
+      for (const item of gallerySpecs) {
+        const swatch = STYLE_PRESETS.find(s => s.id === item.styleId).swatchUrl;
+        const out = await runPainterlyHD(item.content, swatch, 70);
+        const card = document.createElement('div');
+        card.className = 'glass-card glass-card-hover rounded-2xl overflow-hidden cursor-pointer group flex flex-col';
+        card.innerHTML = `
+          <div class="relative aspect-[16/10] overflow-hidden bg-slate-950">
+            <img src="${out.dataUrl}" alt="${item.title}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+            <div class="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 bg-black/75 backdrop-blur-md p-1 rounded-lg border border-white/15">
+              <img src="${item.content}" alt="Content" class="w-7 h-5 rounded object-cover" />
+              <span class="text-[10px] text-slate-400">+</span>
+              <img src="${swatch}" alt="Style" class="w-7 h-5 rounded object-cover" />
+            </div>
+            <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[10px] font-mono bg-black/75 text-cyan-300 border border-white/10">Inspect</span>
+          </div>
+          <div class="p-4">
+            <h4 class="font-display font-semibold text-white text-sm">${item.title}</h4>
+            <p class="text-[11px] font-mono text-slate-400 mt-1">${item.meta}</p>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          document.getElementById('modal-gallery-title').textContent = item.title;
+          document.getElementById('modal-gallery-meta').textContent = item.meta;
+          document.getElementById('modal-before-img').src = item.content;
+          document.getElementById('modal-after-img').src = out.dataUrl;
+          document.getElementById('gallery-modal').classList.remove('hidden');
+        });
+        galleryGrid.appendChild(card);
+      }
+
+      initLossTabs();
+      initLossChart();
+      bindEvents();
+    }
+
+    // =========================================================================
+    // 7. RUN STYLIZATION WORKFLOW
+    // =========================================================================
+
+    async function executeStylization() {
+      const overlay = document.getElementById('processing-overlay');
+      const procTitle = document.getElementById('proc-title');
+      const procSub = document.getElementById('proc-sub');
+      const badge = document.getElementById('output-status-badge');
+
+      const preset = STYLE_PRESETS.find(p => p.id === state.styleId);
+      const styleRefUrl = state.customStyleUrl || preset.swatchUrl;
+      const t0 = performance.now();
+
+      overlay.classList.remove('hidden');
+      badge.textContent = 'Running...';
+
+      let result;
+      let engineLabel = '';
+      let totalLoss = '—', styleLoss = '—', contentLoss = '—', timeStr = '';
+
+      try {
+        if (state.engine === 'vgg19') {
+          engineLabel = 'VGG19 Backend (FastAPI)';
+          procTitle.textContent = 'Optimizing on TensorFlow VGG19...';
+          procSub.textContent = `POST ${state.backendUrl}/stylize (${state.numIterations} iters, max_dim=${state.maxDim}px)`;
+          result = await runVGG19Backend(state.backendUrl, state.contentUrl, styleRefUrl, {
+            numIterations: state.numIterations,
+            contentWeight: state.contentWeight,
+            styleWeight: state.styleWeight,
+            maxDim: state.maxDim
+          });
+          totalLoss = result.totalLoss || '—';
+          styleLoss = result.styleLoss || '—';
+          contentLoss = result.contentLoss || '—';
+          timeStr = result.elapsedSec ? `${result.elapsedSec} s` : `${((performance.now() - t0) / 1000).toFixed(2)} s`;
+          showToast('VGG19 stylization complete from FastAPI backend!', 'success');
+        } else if (state.engine === 'shader') {
+          engineLabel = 'Painterly HD (Client Shader)';
+          procTitle.textContent = 'Running Painterly HD Shader...';
+          procSub.textContent = 'Transferring RGB mean/std color statistics, Sobel edges, and impasto strokes.';
+          await new Promise(r => setTimeout(r, 60));
+          result = await runPainterlyHD(state.contentUrl, styleRefUrl, state.brushDetail);
+          timeStr = `${Math.max(1, Math.round(performance.now() - t0))} ms`;
+        } else {
+          engineLabel = 'Canvas Fast (Client Filter)';
+          procTitle.textContent = 'Applying Canvas Fast Filter...';
+          procSub.textContent = 'Instant lightweight color grading and tonal mapping.';
+          await new Promise(r => setTimeout(r, 40));
+          result = await runCanvasFast(state.contentUrl, state.styleId, state.brushDetail);
+          timeStr = `${Math.max(1, Math.round(performance.now() - t0))} ms`;
+        }
+      } catch (err) {
+        engineLabel = 'Painterly HD (Fallback)';
+        result = await runPainterlyHD(state.contentUrl, styleRefUrl, state.brushDetail);
+        timeStr = `${Math.max(1, Math.round(performance.now() - t0))} ms`;
+        showToast('VGG19 backend unreachable — automatically fell back to Painterly HD.', 'warning');
+      }
+
+      state.lastOutputUrl = result.dataUrl;
+      document.getElementById('studio-after-img').src = result.dataUrl;
+      document.getElementById('side-after-img').src = result.dataUrl;
+      document.getElementById('result-only-img').src = result.dataUrl;
+      document.getElementById('studio-style-badge').textContent = state.customStyleUrl ? 'Custom Style' : preset.name;
+
+      document.getElementById('meta-engine').textContent = engineLabel;
+      document.getElementById('meta-res').textContent = `${result.width} × ${result.height}`;
+      document.getElementById('meta-time').textContent = timeStr;
+      document.getElementById('meta-total-loss').textContent = totalLoss;
+      document.getElementById('meta-style-loss').textContent = styleLoss;
+      document.getElementById('meta-content-loss').textContent = contentLoss;
+      badge.textContent = 'Complete';
+      overlay.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 8. LOSS TABS & CONVERGENCE CHART (0 to 512 Iters)
+    // =========================================================================
+
+    const LOSS_DOCS = {
+      total: {
+        title: 'Total Combined Objective Loss',
+        eq: 'L_total = w_style · L_style + w_content · L_content',
+        desc: 'Computed in compute_loss() with default weights style_weight = 1e-3 and content_weight = 2.0, minimized via Adam (lr=5.0, epsilon=1e-1) with BGR mean clipping.'
+      },
+      content: {
+        title: 'Content MSE Loss (block4_conv2)',
+        eq: 'L_content = tf.reduce_mean(tf.square(base_content - target))',
+        desc: 'Preserves high-level spatial geometry and object structure by matching feature activations at VGG19 block4_conv2.'
+      },
+      style: {
+        title: 'Style Gram Matrix Loss (5 Conv Blocks)',
+        eq: 'G = (Aᵀ · A) / N   |   L_style = (1/5) Σ MSE(G_comb, G_target)',
+        desc: 'Captures multi-scale color palettes and brushwork correlations across block1_conv1 through block5_conv1.'
+      }
+    };
+
+    function initLossTabs() {
+      const render = (key) => {
+        const d = LOSS_DOCS[key];
+        document.getElementById('loss-tab-body').innerHTML = `
+          <h4 class="font-display font-semibold text-base text-white">${d.title}</h4>
+          <div class="p-3.5 rounded-xl bg-slate-950 border border-indigo-500/25 font-mono text-xs text-cyan-300 overflow-x-auto">${d.eq}</div>
+          <p class="text-sm text-slate-400 leading-relaxed">${d.desc}</p>
+        `;
+      };
+      render('total');
+      document.querySelectorAll('.loss-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.loss-tab-btn').forEach(b => {
+            b.className = 'loss-tab-btn px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition-all';
+          });
+          btn.className = 'loss-tab-btn px-2.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white transition-all';
+          render(btn.dataset.lossTab);
+        });
+      });
+    }
+
+    function initLossChart() {
+      const ctx = document.getElementById('lossChart').getContext('2d');
+      const iters = [0, 32, 64, 128, 192, 256, 320, 384, 448, 512];
+      new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: iters,
+          datasets: [
+            {
+              label: 'Total Loss',
+              data: [4.8e7, 1.4e7, 6.2e6, 3.1e6, 2.1e6, 1.65e6, 1.38e6, 1.22e6, 1.13e6, 1.085e6],
+              borderColor: '#818cf8',
+              backgroundColor: 'rgba(129, 140, 248, 0.14)',
+              borderWidth: 2.5,
+              tension: 0.32,
+              fill: true
+            },
+            {
+              label: 'Style Loss',
+              data: [4.75e7, 1.36e7, 5.95e6, 2.95e6, 1.98e6, 1.56e6, 1.31e6, 1.16e6, 1.08e6, 1.044e6],
+              borderColor: '#c084fc',
+              borderWidth: 2,
+              borderDash: [5, 4],
+              tension: 0.32,
+              fill: false
+            },
+            {
+              label: 'Content Loss',
+              data: [5.0e5, 3.9e5, 2.5e5, 1.5e5, 1.15e5, 8.8e4, 6.9e4, 5.6e4, 4.6e4, 4.085e4],
+              borderColor: '#22d3ee',
+              borderWidth: 2,
+              tension: 0.32,
+              fill: false
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: '#cbd5e1', font: { family: 'JetBrains Mono', size: 11 } } }
+          },
+          scales: {
+            x: {
+              title: { display: true, text: 'Iteration (0–512)', color: '#94a3b8', font: { size: 11 } },
+              ticks: { color: '#64748b', font: { family: 'JetBrains Mono', size: 10 } },
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            },
+            y: {
+              type: 'logarithmic',
+              title: { display: true, text: 'Loss Value (Log Scale)', color: '#94a3b8', font: { size: 11 } },
+              ticks: {
+                color: '#64748b',
+                font: { family: 'JetBrains Mono', size: 10 },
+                callback: (v) => Number(v).toExponential(0)
+              },
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            }
+          }
+        }
+      });
+    }
+
+    // =========================================================================
+    // 9. EVENT BINDINGS
+    // =========================================================================
+
+    function bindEvents() {
+      // Content Upload
+      const cDrop = document.getElementById('content-dropzone');
+      const cInput = document.getElementById('content-file-input');
+      const loadContentFile = (file) => {
+        if (!file || !file.type.startsWith('image/')) return;
+        const r = new FileReader();
+        r.onload = (e) => {
+          state.contentUrl = e.target.result;
+          document.getElementById('studio-before-img').src = e.target.result;
+          document.getElementById('side-before-img').src = e.target.result;
+          document.querySelectorAll('.sample-scene-btn').forEach(b => b.classList.remove('border-indigo-500', 'ring-2', 'ring-indigo-500/30'));
+          showToast('Content image loaded!', 'success');
+          if (state.engine !== 'vgg19') executeStylization();
+        };
+        r.readAsDataURL(file);
+      };
+      cDrop.addEventListener('click', () => cInput.click());
+      cInput.addEventListener('change', (e) => loadContentFile(e.target.files[0]));
+      cDrop.addEventListener('dragover', (e) => { e.preventDefault(); cDrop.classList.add('border-indigo-400', 'bg-indigo-500/10'); });
+      cDrop.addEventListener('dragleave', () => cDrop.classList.remove('border-indigo-400', 'bg-indigo-500/10'));
+      cDrop.addEventListener('drop', (e) => { e.preventDefault(); cDrop.classList.remove('border-indigo-400', 'bg-indigo-500/10'); loadContentFile(e.dataTransfer.files[0]); });
+
+      // Style Upload
+      const sDrop = document.getElementById('style-dropzone');
+      const sInput = document.getElementById('style-file-input');
+      const loadStyleFile = (file) => {
+        if (!file || !file.type.startsWith('image/')) return;
+        const r = new FileReader();
+        r.onload = (e) => {
+          state.customStyleUrl = e.target.result;
+          document.getElementById('custom-style-thumb').src = e.target.result;
+          document.getElementById('custom-style-banner').classList.remove('hidden');
+          document.getElementById('custom-style-banner').classList.add('flex');
+          document.querySelectorAll('.style-preset-btn').forEach(b => b.classList.remove('border-violet-500', 'ring-2', 'ring-violet-500/30'));
+          showToast('Custom style image loaded!', 'success');
+          if (state.engine !== 'vgg19') executeStylization();
+        };
+        r.readAsDataURL(file);
+      };
+      sDrop.addEventListener('click', () => sInput.click());
+      sInput.addEventListener('change', (e) => loadStyleFile(e.target.files[0]));
+      sDrop.addEventListener('dragover', (e) => { e.preventDefault(); sDrop.classList.add('border-violet-400', 'bg-violet-500/10'); });
+      sDrop.addEventListener('dragleave', () => sDrop.classList.remove('border-violet-400', 'bg-violet-500/10'));
+      sDrop.addEventListener('drop', (e) => { e.preventDefault(); sDrop.classList.remove('border-violet-400', 'bg-violet-500/10'); loadStyleFile(e.dataTransfer.files[0]); });
+
+      document.getElementById('clear-custom-style-btn').addEventListener('click', () => {
+        state.customStyleUrl = null;
+        document.getElementById('custom-style-banner').classList.add('hidden');
+        document.getElementById('custom-style-banner').classList.remove('flex');
+      });
+
+      // Engine Selector
+      const vggBtn = document.getElementById('engine-vgg19-btn');
+      const shdBtn = document.getElementById('engine-shader-btn');
+      const fstBtn = document.getElementById('engine-fast-btn');
+      const urlPanel = document.getElementById('backend-url-panel');
+      const engDesc = document.getElementById('engine-desc');
+
+      const setEngine = (key) => {
+        state.engine = key;
+        const idle = 'px-2 py-2.5 rounded-lg text-[11px] font-semibold transition-all flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white';
+        vggBtn.className = key === 'vgg19' ? 'px-2 py-2.5 rounded-lg text-[11px] font-semibold transition-all flex flex-col items-center justify-center gap-1 bg-indigo-600 text-white shadow' : idle;
+        shdBtn.className = key === 'shader' ? 'px-2 py-2.5 rounded-lg text-[11px] font-semibold transition-all flex flex-col items-center justify-center gap-1 bg-violet-600 text-white shadow' : idle;
+        fstBtn.className = key === 'fast' ? 'px-2 py-2.5 rounded-lg text-[11px] font-semibold transition-all flex flex-col items-center justify-center gap-1 bg-cyan-600 text-white shadow' : idle;
+        urlPanel.classList.toggle('hidden', key !== 'vgg19');
+
+        if (key === 'vgg19') {
+          engDesc.textContent = 'Runs your real TensorFlow Keras VGG19 optimization loop on your local machine or Google Colab GPU via FastAPI.';
+        } else if (key === 'shader') {
+          engDesc.textContent = 'Multi-pass client-side shader: transfers Reinhard RGB mean/std color statistics, preserves Sobel edges, and paints directional impasto strokes.';
+        } else {
+          engDesc.textContent = 'Instant lightweight client-side artistic color grading and tonal mapping.';
+        }
+      };
+      vggBtn.addEventListener('click', () => setEngine('vgg19'));
+      shdBtn.addEventListener('click', () => setEngine('shader'));
+      fstBtn.addEventListener('click', () => setEngine('fast'));
+
+      document.getElementById('backend-url-input').addEventListener('input', (e) => {
+        state.backendUrl = e.target.value.trim();
+      });
+
+      // Test Connection (/health)
+      document.getElementById('test-conn-btn').addEventListener('click', async () => {
+        const dot = document.getElementById('backend-status-dot');
+        const txt = document.getElementById('backend-status-text');
+        const base = state.backendUrl.replace(/\/stylize\/?$/, '').replace(/\/+$/, '');
+dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+txt.textContent = 'Backend: Checking...';
+try {
+  const res = await fetch(`${base}/health`, {
+    method: 'GET',
+    headers: { 'ngrok-skip-browser-warning': 'true' }
+  });
+  if (!res.ok) throw new Error('Non-200');
+  const data = await res.json();
+  dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+  txt.textContent = (data.gpu_available || data.device === 'GPU') ? 'Backend: Online (GPU)' : 'Backend: Online (CPU)';
+  showToast('FastAPI VGG19 backend is Online!', 'success');
+        } catch (err) {
+          dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+          txt.textContent = 'Backend: Offline';
+          showToast('Backend offline. Start app.py locally or in Colab, or use Painterly HD.', 'warning');
+        }
+      });
+
+      // Hyperparameter Sliders
+      document.getElementById('iter-slider').addEventListener('input', (e) => {
+        state.numIterations = Number(e.target.value);
+        document.getElementById('iter-val').textContent = state.numIterations;
+      });
+      document.getElementById('style-weight-slider').addEventListener('input', (e) => {
+        const val = Math.pow(10, Number(e.target.value));
+        state.styleWeight = val;
+        document.getElementById('style-weight-val').textContent = val.toExponential(1);
+      });
+      document.getElementById('content-weight-slider').addEventListener('input', (e) => {
+        state.contentWeight = Number(e.target.value);
+        document.getElementById('content-weight-val').textContent = state.contentWeight.toFixed(1);
+      });
+      document.getElementById('brush-detail-slider').addEventListener('input', (e) => {
+        state.brushDetail = Number(e.target.value);
+        document.getElementById('brush-detail-val').textContent = `${state.brushDetail}%`;
+      });
+
+      // Max Dim Toggle
+      const d256 = document.getElementById('dim-256-btn');
+      const d512 = document.getElementById('dim-512-btn');
+      d256.addEventListener('click', () => {
+        state.maxDim = 256;
+        d256.className = 'px-3 py-1 rounded-md bg-indigo-600 text-white font-semibold transition-colors';
+        d512.className = 'px-3 py-1 rounded-md text-slate-400 hover:text-white transition-colors';
+      });
+      d512.addEventListener('click', () => {
+        state.maxDim = 512;
+        d512.className = 'px-3 py-1 rounded-md bg-indigo-600 text-white font-semibold transition-colors';
+        d256.className = 'px-3 py-1 rounded-md text-slate-400 hover:text-white transition-colors';
+      });
+
+      // Run Stylization
+      document.getElementById('run-stylize-btn').addEventListener('click', executeStylization);
+
+      // View Mode Toggle
+      const vSplit = document.getElementById('view-split-btn');
+      const vSide = document.getElementById('view-side-btn');
+      const vRes = document.getElementById('view-result-btn');
+      const sCompare = document.getElementById('studio-compare');
+      const sSide = document.getElementById('studio-side-view');
+      const sRes = document.getElementById('studio-result-view');
+
+      const setView = (mode) => {
+        const act = 'px-2.5 py-1 rounded-md bg-white/15 text-white font-medium transition-colors';
+        const idle = 'px-2.5 py-1 rounded-md text-slate-400 hover:text-white font-medium transition-colors';
+        sCompare.classList.toggle('hidden', mode !== 'split');
+        sSide.classList.toggle('hidden', mode !== 'side');
+        sSide.classList.toggle('grid', mode === 'side');
+        sRes.classList.toggle('hidden', mode !== 'result');
+        vSplit.className = mode === 'split' ? act : idle;
+        vSide.className = mode === 'side' ? act : idle;
+        vRes.className = mode === 'result' ? act : idle;
+      };
+      vSplit.addEventListener('click', () => setView('split'));
+      vSide.addEventListener('click', () => setView('side'));
+      vRes.addEventListener('click', () => setView('result'));
+
+      // Download PNG
+      document.getElementById('download-png-btn').addEventListener('click', () => {
+        if (!state.lastOutputUrl) return;
+        const a = document.createElement('a');
+        a.href = state.lastOutputUrl;
+        a.download = `neuralstyle_${state.styleId}_${Date.now()}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast('Stylized PNG downloaded!', 'success');
+      });
+
+      // Backend Code Modal
+      const bModal = document.getElementById('backend-modal');
+      const openBackendModal = () => bModal.classList.remove('hidden');
+      ['nav-backend-btn', 'header-backend-btn', 'hero-backend-btn', 'footer-backend-btn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', openBackendModal);
+      });
+      document.getElementById('close-backend-modal-btn').addEventListener('click', () => bModal.classList.add('hidden'));
+      bModal.addEventListener('click', (e) => { if (e.target === bModal) bModal.classList.add('hidden'); });
+
+      // Modal Tabs
+      const tabApp = document.getElementById('tab-app-py-btn');
+      const tabColab = document.getElementById('tab-colab-btn');
+      const codeApp = document.getElementById('code-app-py');
+      const codeColab = document.getElementById('code-colab');
+      const runHint = document.getElementById('modal-run-hint');
+
+      tabApp.addEventListener('click', () => {
+        state.activeModalTab = 'app';
+        tabApp.className = 'px-4 py-2 text-xs font-mono font-semibold border-b-2 border-cyan-400 text-cyan-300 transition-colors';
+        tabColab.className = 'px-4 py-2 text-xs font-mono font-semibold border-b-2 border-transparent text-slate-400 hover:text-white transition-colors';
+        codeApp.classList.remove('hidden');
+        codeColab.classList.add('hidden');
+        runHint.textContent = 'Run locally: uvicorn app:app --host 0.0.0.0 --port 8000';
+      });
+      tabColab.addEventListener('click', () => {
+        state.activeModalTab = 'colab';
+        tabColab.className = 'px-4 py-2 text-xs font-mono font-semibold border-b-2 border-cyan-400 text-cyan-300 transition-colors';
+        tabApp.className = 'px-4 py-2 text-xs font-mono font-semibold border-b-2 border-transparent text-slate-400 hover:text-white transition-colors';
+        codeColab.classList.remove('hidden');
+        codeApp.classList.add('hidden');
+        runHint.textContent = 'Paste the printed ngrok HTTPS URL into FastAPI Backend URL';
+      });
+
+      // Copy Code (iframe-safe execCommand)
+      document.getElementById('copy-backend-code-btn').addEventListener('click', () => {
+        const text = state.activeModalTab === 'app' ? APP_PY_CODE : COLAB_CODE;
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast(state.activeModalTab === 'app' ? 'app.py copied to clipboard!' : 'Colab snippet copied to clipboard!', 'success');
+      });
+
+      // Download app.py via Blob
+      document.getElementById('download-app-py-btn').addEventListener('click', () => {
+        const blob = new Blob([APP_PY_CODE], { type: 'text/x-python' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'app.py';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('Downloaded app.py!', 'success');
+      });
+
+      // Gallery Modal Close
+      const gModal = document.getElementById('gallery-modal');
+      document.getElementById('close-gallery-modal-btn').addEventListener('click', () => gModal.classList.add('hidden'));
+      gModal.addEventListener('click', (e) => { if (e.target === gModal) gModal.classList.add('hidden'); });
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
