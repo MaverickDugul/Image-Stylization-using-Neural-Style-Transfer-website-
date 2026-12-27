@@ -389,7 +389,7 @@
                   <input
                     id="backend-url-input"
                     type="text"
-                    value="http://localhost:8000"
+                    value="[https://unmoral-snaking-fantasy.ngrok-free.dev](https://unmoral-snaking-fantasy.ngrok-free.dev)"
                     class="w-full px-3 py-2 rounded-lg bg-obsidian border border-white/15 focus:border-cyan-400 focus:outline-none font-mono text-xs text-slate-200"
                     placeholder="http://localhost:8000 or https://xxxx.ngrok-free.app"
                   />
@@ -1336,8 +1336,8 @@
       return await res.blob();
     }
 
-    async function runVGG19Backend(backendUrl, contentUrl, styleUrl, params) {
-      const cleanBase = backendUrl.replace(/\/+$/, '');
+    async function runVGG19Backend(, contentUrl, styleUrl, params) {
+      const cleanBase = .replace(/\/+$/, '');
       const formData = new FormData();
       formData.append('content_image', await dataUrlToPngBlob(contentUrl), 'content.png');
       formData.append('style_image', await dataUrlToPngBlob(styleUrl), 'style.png');
@@ -1657,7 +1657,7 @@ uvicorn.run("app:app", host="0.0.0.0", port=8000)`;
       styleId: 'stained_glass',
       customStyleUrl: null,
       engine: 'vgg19', // 'vgg19' | 'shader' | 'fast'
-      backendUrl: 'http://localhost:8000',
+      backendUrl: 'https://unmoral-snaking-fantasy.ngrok-free.dev',
       numIterations: 512,
       styleWeight: 1e-3,
       contentWeight: 2.0,
